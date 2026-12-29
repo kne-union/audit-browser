@@ -1,0 +1,465 @@
+<!--START_SECTION:DOC_MD-->
+
+# audit-browser
+
+### 描述
+
+用于审计与可观测的无框架浏览器 SDK，提供页面浏览、埋点、错误采集与前后端链路关联，支持远程配置、采样和用户同意开关
+
+### 关键词
+
+audit, observability, analytics, tracking, pageview, error-tracking, tracing, monitoring, browser-sdk, session, error-boundary, react, javascript
+
+### 安装
+
+```shell
+npm i --save @kne/audit-browser
+```
+
+### 概述
+
+`@kne/audit-browser` 是配合 `@kne/fastify-audit` 使用的浏览器采集 SDK，负责收集页面浏览、用户行为、前端错误和浏览器侧的接口情况，并通过链路请求头把前端会话与后端日志关联起来。主入口不依赖任何框架，React 错误边界从单独入口引入。
+
+#### 快速接入
+
+```js
+import audit from '@kne/audit-browser';
+
+// 尽量在应用入口最早处调用
+audit.init({
+  endpoint: '/api/v1/audit',
+  app: 'order-center',
+  env: 'production',
+  release: '1.4.0',
+  tracePropagationTargets: ['https://api.example.com']
+});
+
+audit.identify('张三');
+audit.track('order_submit', { sku: 'A100', quantity: 2 });
+
+// 退出登录时
+audit.resetSession();
+```
+
+接入独立部署的审计中心时，把 `endpoint` 指向中心地址并传入分配的 `clientKey`。业务后端如果跨域，需要加入 `tracePropagationTargets` 才能关联会话：
+
+```js
+audit.init({
+  endpoint: 'https://audit.example.com/api/v1/audit',
+  clientKey: 'pub_xxx',
+  release: '1.4.0',
+  tracePropagationTargets: ['https://api.example.com']
+});
+```
+
+#### 主要特性
+
+- **页面与流量**：自动记录首次加载和单页应用路由切换（History 与 `#/` Hash 路由）的浏览，同一页面不重复计数；停留时长只累计页面可见时间。同时采集来源、UTM 参数和在线心跳。
+- **行为与错误**：自动记录带 `data-audit` 属性元素的点击、JS 错误、未处理的 Promise 异常和资源加载失败，并过滤浏览器扩展产生的噪声。点击只上报属性值。
+- **前后端关联**：为同源和白名单内的 `fetch`、`XMLHttpRequest` 请求注入 `x-audit-trace-id`、`x-audit-session-id`，设置了 `bizId` 时附带 `x-audit-biz-id`。仅第三方请求和网络失败在前端上报接口摘要。
+- **会话管理**：访客 ID 与首访时间持久保存；128 位随机会话 ID 在标签页间共享，30 分钟无活动后轮换，服务端发现身份冲突时也会通知轮换。
+- **独立上报**：使用独立的 `fetch` 批量发送，不携带登录凭证，不经过业务请求封装。离线时有限缓存，限流或服务异常时有限重试，页面隐藏时立即发送。
+- **远程控制**：启动时及运行中定期拉取配置，支持远程关闭采集和按会话采样。
+- **隐私与稳定**：提供用户同意开关，同意前不采集、不写存储。所有接口的内部异常都会被静默处理。
+- **单一实例**：同一页面加载多份 SDK（例如微前端、远程组件）时共用 `window` 上的同一个实例。
+
+#### 使用场景
+
+- 统计业务系统的 PV、UV、在线人数和入口来源
+- 发现前端异常并串联到对应的后端请求
+- 回溯某个访客会话内的操作轨迹
+- 在营销页或控制台中做轻量埋点
+
+
+### 示例
+
+#### 示例样式
+
+```scss
+.audit-demo-panel {
+  padding: 16px;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 8px;
+}
+```
+
+#### 示例代码
+
+- 基础采集
+- 初始化 SDK，体验上下文、埋点、自动点击采集、错误上报与会话轮换。上报接口为本地模拟。
+- _AuditBrowser(@kne/current-lib_audit-browser)[import * as _AuditBrowser from "@kne/audit-browser"],antd(antd)
+
+```jsx
+const { default: audit } = _AuditBrowser;
+const { Button, Flex, Table, Typography } = antd;
+const { useState, useEffect, useRef } = React;
+
+// 仅用于示例：在初始化瞬间替换 fetch，把上报内容留在页面内，真实接入直接调用 init
+const startDemo = onBatch => {
+  if (window.__auditDemoActive || audit.getSessionId()) return false;
+  window.__auditDemoActive = true;
+  const original = window.fetch;
+  const reply = data => Promise.resolve({ status: 200, json: () => Promise.resolve({ code: 0, data }) });
+  window.fetch = (url, init) => {
+    if (url.endsWith('/client-config')) return reply({ enabled: true, sampleRate: 1 });
+    const batch = JSON.parse(init.body);
+    onBatch(batch);
+    return reply({ accepted: batch.events.length, rejected: 0, resetSession: false });
+  };
+  audit.init({ endpoint: 'https://audit.example.invalid/api/v1/audit', app: 'order-center-demo', env: 'demo', release: '1.4.0', autoTrack: { api: false, trace: false, presence: false, error: false, resource: false } });
+  window.fetch = original;
+  return true;
+};
+
+const stopDemo = () => {
+  audit.setConsent(false);
+  audit.shutdown();
+  window.__auditDemoActive = false;
+};
+
+const EventLog = ({ rows }) => (
+  <Table
+    rowKey="eventId"
+    size="small"
+    pagination={false}
+    dataSource={rows}
+    columns={[
+      { title: '类型', dataIndex: 'type', width: 110 },
+      { title: '事件', dataIndex: 'name' },
+      { title: '属性', dataIndex: 'payload', render: value => <code>{JSON.stringify(value)}</code> },
+      { title: '会话', dataIndex: 'sessionId', render: value => value.slice(0, 8) },
+      { title: '上下文', dataIndex: 'context' }
+    ]}
+  />
+);
+
+const BaseExample = () => {
+  const [rows, setRows] = useState([]);
+  const [started, setStarted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const owned = useRef(false);
+
+  useEffect(
+    () => () => {
+      if (owned.current) stopDemo();
+    },
+    []
+  );
+
+  const onBatch = batch =>
+    setRows(prev =>
+      batch.events
+        .map(event => Object.assign({}, event, { sessionId: batch.sessionId, context: [batch.context.label, batch.context.bizId].filter(Boolean).join(' / ') || '-' }))
+        .reverse()
+        .concat(prev)
+        .slice(0, 12)
+    );
+
+  const begin = () => {
+    owned.current = startDemo(onBatch);
+    setBusy(!owned.current);
+    setStarted(owned.current);
+  };
+
+  const stop = () => {
+    stopDemo();
+    owned.current = false;
+    setStarted(false);
+  };
+
+  return (
+    <Flex vertical gap={12}>
+      <Typography.Text type="secondary">示例在本地模拟上报接口，不会发送真实请求。</Typography.Text>
+      {busy && <Typography.Text type="warning">当前页面已有运行中的实例，请先停止另一个示例。</Typography.Text>}
+      <Flex wrap gap={8}>
+        {started ? (
+          <Button onClick={stop}>停止采集</Button>
+        ) : (
+          <Button type="primary" onClick={begin}>
+            init 开始采集
+          </Button>
+        )}
+        <Button
+          disabled={!started}
+          onClick={() => {
+            audit.identify('王晓明');
+            audit.setContext({ bizId: 'SO20261229001', channel: 'web' });
+            audit.track('order_submit', { sku: 'SKU-10086', quantity: 2, paid: false });
+            audit.flush();
+          }}
+        >
+          设置上下文并埋点
+        </Button>
+        <Button disabled={!started} data-audit="export_orders" onClick={() => audit.flush()}>
+          自动点击采集（data-audit）
+        </Button>
+        <Button
+          disabled={!started}
+          onClick={() => {
+            audit.captureError(new TypeError('无法读取订单明细'));
+            audit.flush();
+          }}
+        >
+          captureError
+        </Button>
+        <Button
+          disabled={!started}
+          onClick={() => {
+            audit.resetSession();
+            audit.track('logout');
+            audit.flush();
+          }}
+        >
+          resetSession
+        </Button>
+      </Flex>
+      <EventLog rows={rows} />
+    </Flex>
+  );
+};
+
+render(<BaseExample />);
+
+```
+
+- 错误边界与用户同意
+- 使用 ErrorBoundary 捕获渲染错误，并通过 setConsent 控制是否上报。上报接口为本地模拟。
+- _AuditBrowser(@kne/current-lib_audit-browser)[import * as _AuditBrowser from "@kne/audit-browser"],_AuditBrowserReact(@kne/current-lib_audit-browser/dist/react)[import * as _AuditBrowserReact from "@kne/audit-browser/dist/react"],antd(antd)
+
+```jsx
+const { init, flush, shutdown, setConsent, getSessionId } = _AuditBrowser;
+const { ErrorBoundary } = _AuditBrowserReact;
+const { Button, Flex, Result, Switch, Typography } = antd;
+const { useState, useEffect, useRef } = React;
+
+// 仅用于示例：在初始化瞬间替换 fetch，把上报内容留在页面内
+const initDemo = onEvent => {
+  if (window.__auditDemoActive || getSessionId()) return false;
+  window.__auditDemoActive = true;
+  const original = window.fetch;
+  const reply = data => Promise.resolve({ status: 200, json: () => Promise.resolve(data) });
+  window.fetch = (url, initOptions) => {
+    if (url.endsWith('/client-config')) return reply({ enabled: true, sampleRate: 1 });
+    JSON.parse(initOptions.body).events.forEach(onEvent);
+    return reply({ accepted: 1, rejected: 0, resetSession: false });
+  };
+  init({ endpoint: 'https://audit.example.invalid/api/v1/audit', app: 'boundary-demo', env: 'demo', autoTrack: false, consent: false });
+  window.fetch = original;
+  return true;
+};
+
+const stopDemo = () => {
+  setConsent(false);
+  shutdown();
+  window.__auditDemoActive = false;
+};
+
+const InventoryPanel = ({ broken }) => {
+  if (broken) throw new RangeError('库存数量不能为负数');
+  return <Typography.Text>库存面板运行正常：SKU-10086 剩余 36 件</Typography.Text>;
+};
+
+const BoundaryExample = () => {
+  const [ready, setReady] = useState(false);
+  const [consent, setAllowed] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [last, setLast] = useState(null);
+  const owned = useRef(false);
+
+  const stop = () => {
+    stopDemo();
+    owned.current = false;
+    setReady(false);
+    setAllowed(false);
+    setBroken(false);
+  };
+
+  useEffect(
+    () => () => {
+      if (owned.current) stopDemo();
+    },
+    []
+  );
+
+  const begin = () => {
+    owned.current = initDemo(setLast);
+    setBusy(!owned.current);
+    setReady(owned.current);
+    setLast(null);
+  };
+
+  return (
+    <Flex vertical gap={12}>
+      <Typography.Text type="secondary">以 consent: false 初始化。未同意时错误边界照常兜底，但不会上报。示例不会发送真实请求。</Typography.Text>
+      {busy && <Typography.Text type="warning">当前页面已有运行中的实例，请先停止另一个示例。</Typography.Text>}
+      {ready ? (
+        <>
+          <Flex gap={12} align="center" wrap>
+            <Switch
+              checked={consent}
+              onChange={value => {
+                setConsent(value);
+                setAllowed(value);
+              }}
+            />
+            <span>同意采集</span>
+            <Button danger onClick={() => setBroken(true)}>
+              触发渲染错误
+            </Button>
+            <Button onClick={stop}>结束示例</Button>
+          </Flex>
+          <div className="audit-demo-panel">
+            <ErrorBoundary
+              onError={() => flush()}
+              fallback={({ error, reset }) => (
+                <Result
+                  status="warning"
+                  title="库存面板加载失败"
+                  subTitle={error.message}
+                  extra={
+                    <Button
+                      type="primary"
+                      onClick={() => {
+                        setBroken(false);
+                        reset();
+                      }}
+                    >
+                      重试
+                    </Button>
+                  }
+                />
+              )}
+            >
+              <InventoryPanel broken={broken} />
+            </ErrorBoundary>
+          </div>
+          <Typography.Text>{last ? &#96;已上报 [${last.payload.errorType}] ${last.name}: ${last.payload.message}&#96; : '尚未上报任何错误'}</Typography.Text>
+        </>
+      ) : (
+        <div>
+          <Button type="primary" onClick={begin}>
+            初始化（未同意）
+          </Button>
+        </div>
+      )}
+    </Flex>
+  );
+};
+
+render(<BoundaryExample />);
+
+```
+
+### API
+
+以下方法支持具名导入或通过默认导出对象调用，例如 `import { init, track } from '@kne/audit-browser'`。未初始化时调用任何方法都是安全的空操作，内部异常不会抛出。
+
+#### init(options)
+
+初始化 SDK 并开始采集。同一页面重复调用会被忽略，需要更换配置时先调用 `shutdown()`。缺少 `endpoint`，或运行环境不支持 `fetch`、`crypto.getRandomValues` 时不会启动。
+
+##### 参数
+
+| 属性 | 类型 | 默认值 | 描述 |
+|------|------|-------|------|
+| endpoint | `string` | - | 必填，审计接口前缀，如 `/api/v1/audit` 或 `https://host/app/x/api/v1/audit` |
+| app | `string` | `null` | 应用标识，同时用于隔离本地存储 |
+| env | `string` | `null` | 环境标识，如 `production` |
+| release | `string` | `null` | 应用版本号 |
+| clientKey | `string` | `null` | 接入独立部署的审计中心时填写，由中心分配，形如 `pub_xxx`。会随上报批次和配置请求发送，并用于隔离本地存储。此时 `app` 和 `env` 以中心登记的为准 |
+| consent | `boolean` | `true` | 为 `false` 时不采集、不拉取配置、不写存储，等待 `setConsent(true)` |
+| tracePropagationTargets | `(string \| RegExp)[]` | `[]` | 除同源外需要注入链路头的接口。字符串为地址前缀（按路径边界匹配，如 `https://api.example.com/v1`），正则匹配完整地址 |
+| resolveRoute | `(location) => string` | - | 自定义路由模板。返回值变化也会记为新的页面浏览，可用于按关键参数区分页面。未返回时按路径生成（Hash 路由形如 `/#/orders/:id`），ID 类片段替换为 `:id` |
+| autoTrack | `boolean \| object` | `true` | 自动采集开关。`false` 全部关闭，也可按下列键单独关闭 |
+
+##### autoTrack 配置
+
+| 属性 | 类型 | 默认值 | 描述 |
+|------|------|-------|------|
+| pageview | `boolean` | `true` | 页面浏览 `pageview` 与停留时长 `pageleave` |
+| click | `boolean` | `true` | 带 `data-audit` 属性元素的点击 |
+| error | `boolean` | `true` | JS 错误与未处理的 Promise 异常 |
+| resource | `boolean` | `true` | 图片、脚本、样式等资源加载失败 |
+| presence | `boolean` | `true` | 页面可见时的在线心跳 |
+| api | `boolean` | `true` | 第三方请求与网络失败的 `client_api` 摘要 |
+| trace | `boolean` | `true` | 注入链路请求头 |
+
+#### 方法
+
+| 方法 | 参数 | 返回值 | 描述 |
+|------|------|-------|------|
+| track | `(name: string, props?: object)` | `void` | 上报自定义事件。最多 20 个属性，只保留字符串、数字、布尔和 `null` |
+| captureError | `(error: any, options?: object)` | `void` | 手动上报错误，`options` 见下表 |
+| setContext | `(context: object)` | `void` | 合并到之后每批上报的 `context`，最多 20 个标量字段，传 `null` 删除对应字段。ASCII 的 `bizId` 会随链路头发送 |
+| identify | `(label: string)` | `void` | 设置会话的展示标签 `context.label`，传空值清除。真实身份由服务端根据业务请求绑定 |
+| resetSession | - | `string \| null` | 轮换会话并清除展示标签，用于退出登录或切换账号，返回新的会话 ID |
+| setConsent | `(consent: boolean)` | `void` | 开启或停止采集。撤回同意会丢弃未发送事件，并删除本地保存的访客与会话信息 |
+| flush | - | `Promise<void>` | 立即发送缓冲中的事件 |
+| shutdown | - | `Promise<void>` | 发送剩余事件，停止采集并还原被包装的全局方法 |
+| getSessionId | - | `string \| null` | 获取当前会话 ID，未开始采集时为 `null` |
+
+在同意之前调用的 `setContext` 和 `identify` 只保留在内存中，同意后生效。
+
+##### captureError options
+
+| 属性 | 类型 | 默认值 | 描述 |
+|------|------|-------|------|
+| errorType | `string` | `'js'` | 可选 `js`、`promise`、`react`、`resource`、`api` |
+| traceId | `string` | `null` | 关联的链路 ID（32 位小写十六进制），可取自响应头 `x-audit-trace-id` |
+| source | `string` | `null` | 出错文件地址 |
+| lineno | `number` | `null` | 行号 |
+| colno | `number` | `null` | 列号 |
+
+#### ErrorBoundary
+
+捕获 React 渲染错误并以 `errorType: 'react'` 上报。`react` 是可选依赖，该组件需从单独入口引入：
+
+```js
+import { ErrorBoundary } from '@kne/audit-browser/dist/react';
+
+<ErrorBoundary fallback={({ reset }) => <button onClick={reset}>重试</button>}>
+  <App />
+</ErrorBoundary>;
+```
+
+##### 属性
+
+| 属性 | 类型 | 默认值 | 描述 |
+|------|------|-------|------|
+| children | `ReactNode` | `null` | 被保护的内容 |
+| fallback | `ReactNode \| ({ error, reset }) => ReactNode` | `null` | 出错后展示的内容，调用 `reset` 重新渲染 |
+| onError | `(error, info) => void` | - | 捕获错误后的回调，`info.componentStack` 为组件栈 |
+
+#### 自动采集事件
+
+| type | name | payload | 描述 |
+|------|------|-------|------|
+| track | `pageview` | `{}` | 路径变化时记录；仅普通锚点或查询参数变化不记录 |
+| track | `pageleave` | `{ durationMs }` | 离开页面、关闭页面时记录可见停留时长，上限 30 分钟 |
+| track | `click` | `{ target }` | `target` 为 `data-audit` 的属性值 |
+| error | 错误类型名 | `{ errorType, message, stack, source, lineno, colno }` | 同一自动采集错误在当前会话最多上报 5 次 |
+| client_api | `METHOD url` | `{ method, url, statusCode, durationMs, error }` | 地址去掉查询参数并模板化，网络失败时 `statusCode` 为 0，主动取消的请求不上报 |
+| presence | `presence` | `{}` | 在线心跳，不延续会话 |
+
+第三方请求指既不同源、也不在 `tracePropagationTargets` 中的请求。跨域接口接入链路头前，服务端需允许 `x-audit-trace-id`、`x-audit-session-id`、`x-audit-biz-id` 请求头，并暴露 `x-audit-trace-id` 响应头。
+
+#### 会话与远程配置
+
+页面切换、点击、按键以及调用 `track`、`captureError` 会延续会话。超过无活动时限后，下一次使用会话时生成新 ID。
+
+客户端会等待首次配置返回（最多 3 秒）后再发送事件；等待期间页面被隐藏或调用 `shutdown()` 时按当前配置直接发送。拉取失败时沿用现有配置。远程关闭或当前会话未被采样时，不采集事件也不注入链路头。
+
+| 配置项 | 类型 | 默认值 | 描述 |
+|------|------|-------|------|
+| enabled | `boolean` | `true` | 采集总开关 |
+| sampleRate | `number` | `1` | 按会话采样的比例，0 到 1 |
+| flushInterval | `number` | `5000` | 定时发送间隔（毫秒） |
+| batchSize | `number` | `20` | 单批事件数，最大 50 |
+| presenceInterval | `number` | `60000` | 心跳间隔（毫秒） |
+| sessionTimeout | `number` | `1800000` | 会话无活动超时（毫秒） |
+| configInterval | `number` | `300000` | 配置刷新间隔（毫秒） |
+
+缓冲区最多保留 200 条事件。遇到网络错误、429 或 5xx 时最多重试 3 次，其他 4xx 直接丢弃。
+
+<!--END_SECTION:DOC_MD-->
