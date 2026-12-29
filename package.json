@@ -1,7 +1,7 @@
 {
   "name": "@kne/audit-browser",
   "version": "0.1.0",
-  "description": "审计与可观测浏览器 SDK",
+  "description": "用于审计与可观测的无框架浏览器 SDK，提供页面浏览、埋点、错误采集与前后端链路关联，支持远程配置、采样和用户同意开关",
   "syntax": {
     "esmodules": true
   },
@@ -15,16 +15,19 @@
     "init-example": "modules-dev-libs-init",
     "build:md": "npx @kne/md-doc",
     "start:md": "npx @kne/md-doc --watch",
-    "build:locale": "microbundle src/locale/*.js -o dist/locale --no-compress --format modern,cjs ",
-    "build:lib-main": "microbundle --no-compress --format modern,cjs --jsxImportSource react --jsx React.createElement --jsxFragment React.Fragment",
-    "build:lib": "run-s build:locale build:lib-main",
-    "start:lib": "microbundle watch --no-compress --format modern,cjs --jsxImportSource react --jsx React.createElement --jsxFragment React.Fragment",
+    "build:lib-main": "microbundle --no-compress --format modern,cjs",
+    "build:lib-react": "microbundle src/react.js -o dist/react.js --no-compress --format modern,cjs",
+    "build:lib": "run-s build:lib-main build:lib-react",
+    "start:lib": "run-p start:lib-main start:lib-react",
+    "start:lib-main": "microbundle watch --no-compress --format modern,cjs",
+    "start:lib-react": "microbundle watch src/react.js -o dist/react.js --no-compress --format modern,cjs",
     "build:example": "cd example && npm run build",
     "start:example": "cd example && npm run start",
     "test:build": "run-s build",
+    "test": "npm run test:unit",
     "test:lint": "eslint .",
-    "test:unit": "cross-env CI=1 react-scripts test --env=jsdom",
-    "test:watch": "react-scripts test --env=jsdom",
+    "test:unit": "npm run build:lib && jest --runInBand",
+    "test:watch": "jest --watch",
     "prettier": "prettier --config .prettierrc --write '{src/**/*,index,prompts}.{js,jsx,ts,tsx,json,css,scss}'",
     "lint-staged": "npx lint-staged"
   },
@@ -46,7 +49,21 @@
     "type": "git",
     "url": "git+https://github.com/kne-union/audit-browser.git"
   },
-  "keywords": [],
+  "keywords": [
+    "audit",
+    "observability",
+    "analytics",
+    "tracking",
+    "pageview",
+    "error-tracking",
+    "tracing",
+    "monitoring",
+    "browser-sdk",
+    "session",
+    "error-boundary",
+    "react",
+    "javascript"
+  ],
   "author": "linzp",
   "license": "ISC",
   "bugs": {
@@ -72,20 +89,35 @@
     ]
   },
   "peerDependencies": {
-    "react": "*",
-    "react-dom": "*"
+    "react": ">=16.8.0"
   },
   "devDependencies": {
     "@kne/microbundle": "^0.15.5",
     "@kne/modules-dev": "^2.4.20",
     "cross-env": "^7.0.3",
     "husky": "^9.0.11",
+    "jest": "^29.7.0",
+    "jest-environment-jsdom": "^29.7.0",
     "npm-run-all": "^4.1.5",
     "prettier": "^3.2.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
-  "dependencies": {
-    "@kne/react-intl": "^0.1.10"
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "jest": {
+    "testEnvironment": "jsdom",
+    "testEnvironmentOptions": {
+      "url": "https://app.example.com/"
+    },
+    "roots": [
+      "<rootDir>/test"
+    ],
+    "testMatch": [
+      "**/*.test.js"
+    ]
   }
 }
