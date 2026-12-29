@@ -1,5 +1,7 @@
 以下方法支持具名导入或通过默认导出对象调用，例如 `import { init, track } from '@kne/audit-browser'`。未初始化时调用任何方法都是安全的空操作，内部异常不会抛出。
 
+通过 `<script src=".../dist/audit.global.js">` 引入时，同样的方法挂在全局对象 `window.KneAudit` 上（不含 `ErrorBoundary`），并与模块方式引入的 SDK 共用实例。
+
 ### init(options)
 
 初始化 SDK 并开始采集。同一页面重复调用会被忽略，需要更换配置时先调用 `shutdown()`。缺少 `endpoint`，或运行环境不支持 `fetch`、`crypto.getRandomValues` 时不会启动。

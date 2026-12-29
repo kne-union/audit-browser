@@ -32,6 +32,33 @@ audit.init({
 });
 ```
 
+### 通过 script 标签接入
+
+需要在页面最早阶段开始采集，或项目没有构建工具时，可以直接引入 `dist/audit.global.js`。脚本加载后通过全局对象 `KneAudit` 调用全部方法。
+
+```html
+<head>
+  <script src="/vendor/audit.global.js"></script>
+  <script>
+    // 脚本加载失败时跳过，不影响业务
+    window.KneAudit &&
+      KneAudit.init({
+        endpoint: '/api/v1/audit',
+        app: 'order-center',
+        env: 'production',
+        release: '1.4.0'
+      });
+  </script>
+
+  <script src="/app.js" defer></script>
+</head>
+```
+
+- 把这两段脚本放在 `<head>` 靠前的位置，排在其他脚本之前，并且不要加 `async`、`defer`。此后发生的脚本错误、资源加载失败和接口请求都会被采集。
+- 该文件可以复制到自己的静态目录，也可以通过 CDN 引用：`https://cdn.jsdelivr.net/npm/@kne/audit-browser@<版本号>/dist/audit.global.js`。
+- 跨域脚本需要加 `crossorigin="anonymous"` 且服务器允许跨域，才能拿到完整的错误信息。页面有 CSP 时，需放行脚本地址和审计接口地址。
+- 业务代码里继续从 `@kne/audit-browser` 引入 `track`、`identify` 等方法即可，它们和 `KneAudit` 共用同一个实例。业务代码中再次调用 `init` 会被忽略，`resolveRoute` 这类配置要写在页面里的 `init` 中。
+
 ### 主要特性
 
 - **页面与流量**：自动记录首次加载和单页应用路由切换（History 与 `#/` Hash 路由）的浏览，同一页面不重复计数；停留时长只累计页面可见时间。同时采集来源、UTM 参数和在线心跳。

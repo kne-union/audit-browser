@@ -1,6 +1,6 @@
 {
   "name": "@kne/audit-browser",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "用于审计与可观测的无框架浏览器 SDK，提供页面浏览、埋点、错误采集与前后端链路关联，支持远程配置、采样和用户同意开关",
   "syntax": {
     "esmodules": true
@@ -8,6 +8,8 @@
   "main": "dist/index.js",
   "module": "dist/index.modern.js",
   "source": "src/index.js",
+  "unpkg": "dist/audit.global.js",
+  "jsdelivr": "dist/audit.global.js",
   "scripts": {
     "init": "husky && npm run init-example && npx @kne/npm-tools deployPrompts frontend-libs",
     "start": "run-p start:lib start:md start:example",
@@ -16,9 +18,11 @@
     "build:md": "npx @kne/md-doc",
     "start:md": "npx @kne/md-doc --watch",
     "build:lib-main": "microbundle --no-compress --format modern,cjs",
+    "build:lib-global": "microbundle src/index.js -o dist/audit.global.js --format iife --name KneAudit --compress",
     "build:lib-react": "microbundle src/react.js -o dist/react.js --no-compress --format modern,cjs",
-    "build:lib": "run-s build:lib-main build:lib-react",
-    "start:lib": "run-p start:lib-main start:lib-react",
+    "build:lib": "run-s build:lib-main build:lib-react build:lib-global",
+    "start:lib": "run-p start:lib-main start:lib-global start:lib-react",
+    "start:lib-global": "microbundle watch src/index.js -o dist/audit.global.js --format iife --name KneAudit --no-compress",
     "start:lib-main": "microbundle watch --no-compress --format modern,cjs",
     "start:lib-react": "microbundle watch src/react.js -o dist/react.js --no-compress --format modern,cjs",
     "build:example": "cd example && npm run build",
