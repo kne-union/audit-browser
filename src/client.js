@@ -109,6 +109,7 @@ export const createClient = (options, endpoint) => {
         screenWidth: screen.width || null,
         screenHeight: screen.height || null,
         language: window.navigator.language || null,
+        systemLanguage: window.navigator.systemLanguage || window.navigator.userLanguage || null,
         referrer: target.referrer || null,
         utmSource: utm.utmSource || null,
         utmMedium: utm.utmMedium || null,

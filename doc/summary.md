@@ -59,10 +59,26 @@ audit.init({
 - 跨域脚本需要加 `crossorigin="anonymous"` 且服务器允许跨域，才能拿到完整的错误信息。页面有 CSP 时，需放行脚本地址和审计接口地址。
 - 业务代码里继续从 `@kne/audit-browser` 引入 `track`、`identify` 等方法即可，它们和 `KneAudit` 共用同一个实例。业务代码中再次调用 `init` 会被忽略，`resolveRoute` 这类配置要写在页面里的 `init` 中。
 
+### 上传 Source Map
+
+把构建产出的 Source Map 上传到审计服务后，服务端可以把压缩后的错误堆栈还原到源码位置。
+
+```bash
+# 构建完成后执行，密钥放在 CI 的环境变量 AUDIT_SOURCEMAP_KEY 中
+npx -p @kne/audit-browser kne-audit-sourcemap upload ./build --endpoint https://example.com/api/v1/audit \
+  --release 1.4.0 --app order-center --inject --remove
+```
+
+- `--release` 应与 SDK 初始化时的 `release` 一致。
+- 建议生成隐藏的 Source Map，例如 webpack 配置 `devtool: 'hidden-source-map'`、Vite 配置 `build.sourcemap: 'hidden'`，这样脚本里不会带上 `.map` 文件的引用。上传时加 `--remove` 删除本地 `.map` 文件，避免源码随构建产物公开。
+- Create React App 等项目设置 `GENERATE_SOURCEMAP=false` 后不会生成任何 Source Map，也就无法上传和还原堆栈。
+- `--inject` 会给每个脚本和对应的 Source Map 写入同一个 debug id。SDK 上报错误时带上堆栈中脚本的 debug id，服务端据此精确匹配，适合文件名不含 hash 或版本号不可靠的场景。注入会改动脚本内容，需在计算 SRI 摘要或部署之前执行。
+
 ### 主要特性
 
 - **页面与流量**：自动记录首次加载和单页应用路由切换（History 与 `#/` Hash 路由）的浏览，同一页面不重复计数；停留时长只累计页面可见时间。同时采集来源、UTM 参数和在线心跳。
 - **行为与错误**：自动记录带 `data-audit` 属性元素的点击、JS 错误、未处理的 Promise 异常和资源加载失败，并过滤浏览器扩展产生的噪声。点击只上报属性值。
+- **错误定位与归类**：附带零依赖的命令行工具 `kne-audit-sourcemap`，用于注入 debug id 和上传 Source Map；手动上报时可指定 `fingerprint` 自定义归类，React 错误边界会上报组件栈。
 - **前后端关联**：为同源和白名单内的 `fetch`、`XMLHttpRequest` 请求注入 `x-audit-trace-id`、`x-audit-session-id`，设置了 `bizId` 时附带 `x-audit-biz-id`。仅第三方请求和网络失败在前端上报接口摘要。
 - **会话管理**：访客 ID 与首访时间持久保存；128 位随机会话 ID 在标签页间共享，30 分钟无活动后轮换，服务端发现身份冲突时也会通知轮换。
 - **独立上报**：使用独立的 `fetch` 批量发送，不携带登录凭证，不经过业务请求封装。离线时有限缓存，限流或服务异常时有限重试，页面隐藏时立即发送。
@@ -74,5 +90,6 @@ audit.init({
 
 - 统计业务系统的 PV、UV、在线人数和入口来源
 - 发现前端异常并串联到对应的后端请求
+- 借助上传的 Source Map 把线上报错还原到源码位置
 - 回溯某个访客会话内的操作轨迹
 - 在营销页或控制台中做轻量埋点

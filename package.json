@@ -1,6 +1,6 @@
 {
   "name": "@kne/audit-browser",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "用于审计与可观测的无框架浏览器 SDK，提供页面浏览、埋点、错误采集与前后端链路关联，支持远程配置、采样和用户同意开关",
   "syntax": {
     "esmodules": true
@@ -10,6 +10,9 @@
   "source": "src/index.js",
   "unpkg": "dist/audit.global.js",
   "jsdelivr": "dist/audit.global.js",
+  "bin": {
+    "kne-audit-sourcemap": "bin/cli.js"
+  },
   "scripts": {
     "init": "husky && npm run init-example && npx @kne/npm-tools deployPrompts frontend-libs",
     "start": "run-p start:lib start:md start:example",
@@ -47,7 +50,8 @@
     ]
   },
   "files": [
-    "dist"
+    "dist",
+    "bin"
   ],
   "repository": {
     "type": "git",
