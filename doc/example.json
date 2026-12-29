@@ -2,14 +2,39 @@
   "isFull": false,
   "list": [
     {
-      "title": "这里填写示例标题",
-      "description": "这里填写示例说明",
+      "title": "基础采集",
+      "description": "初始化 SDK，体验上下文、埋点、自动点击采集、错误上报与会话轮换。上报接口为本地模拟。",
       "code": "./base.js",
       "scope": [
         {
           "name": "_AuditBrowser",
           "packageName": "@kne/current-lib_audit-browser",
           "importStatement": "import * as _AuditBrowser from \"@kne/audit-browser\""
+        },
+        {
+          "name": "antd",
+          "packageName": "antd"
+        }
+      ]
+    },
+    {
+      "title": "错误边界与用户同意",
+      "description": "使用 ErrorBoundary 捕获渲染错误，并通过 setConsent 控制是否上报。上报接口为本地模拟。",
+      "code": "./error-boundary.js",
+      "scope": [
+        {
+          "name": "_AuditBrowser",
+          "packageName": "@kne/current-lib_audit-browser",
+          "importStatement": "import * as _AuditBrowser from \"@kne/audit-browser\""
+        },
+        {
+          "name": "_AuditBrowserReact",
+          "packageName": "@kne/current-lib_audit-browser/dist/react",
+          "importStatement": "import * as _AuditBrowserReact from \"@kne/audit-browser/dist/react\""
+        },
+        {
+          "name": "antd",
+          "packageName": "antd"
         }
       ]
     }
