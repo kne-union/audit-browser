@@ -57,10 +57,12 @@
 | source | `string` | `null` | 出错文件地址 |
 | lineno | `number` | `null` | 行号 |
 | colno | `number` | `null` | 列号 |
+| fingerprint | `string` | - | 自定义错误归类标识，最长 200 字符。供服务端按该值归类错误，不传时由服务端自动生成 |
+| componentStack | `string` | - | 组件栈，最长 2000 字符，通常由 `ErrorBoundary` 自动填写 |
 
 ### ErrorBoundary
 
-捕获 React 渲染错误并以 `errorType: 'react'` 上报。`react` 是可选依赖，该组件需从单独入口引入：
+捕获 React 渲染错误并以 `errorType: 'react'` 上报，同时附带组件栈 `componentStack`（最长 2000 字符）。`react` 是可选依赖，该组件需从单独入口引入：
 
 ```js
 import { ErrorBoundary } from '@kne/audit-browser/dist/react';
@@ -85,9 +87,19 @@ import { ErrorBoundary } from '@kne/audit-browser/dist/react';
 | track | `pageview` | `{}` | 路径变化时记录；仅普通锚点或查询参数变化不记录 |
 | track | `pageleave` | `{ durationMs }` | 离开页面、关闭页面时记录可见停留时长，上限 30 分钟 |
 | track | `click` | `{ target }` | `target` 为 `data-audit` 的属性值 |
-| error | 错误类型名 | `{ errorType, message, stack, source, lineno, colno }` | 同一自动采集错误在当前会话最多上报 5 次 |
+| error | 错误类型名 | `{ errorType, message, stack, source, lineno, colno, debugIds?, fingerprint?, componentStack? }` | 同一自动采集错误在当前会话最多上报 5 次 |
 | client_api | `METHOD url` | `{ method, url, statusCode, durationMs, error }` | 地址去掉查询参数并模板化，网络失败时 `statusCode` 为 0，主动取消的请求不上报 |
 | presence | `presence` | `{}` | 在线心跳，不延续会话 |
+
+错误 `payload` 中带 `?` 的字段只在有值时出现，不支持这些字段的旧版服务端会忽略它们：
+
+| 属性 | 类型 | 上限 | 描述 |
+|------|------|-------|------|
+| debugIds | `{ [scriptUrl]: string }` | 10 项，合计 2000 字符 | 取自 `window._kneDebugIds`，只包含本次上报堆栈中出现的脚本地址 |
+| fingerprint | `string` | 200 字符 | `captureError` 传入的自定义归类标识 |
+| componentStack | `string` | 2000 字符 | 组件栈 |
+
+这些字段由页面上创建实例的那份 SDK 负责校验。同一页面混用新旧版本时，如果先初始化的是旧版，则不会附带这些字段，错误照常上报。
 
 第三方请求指既不同源、也不在 `tracePropagationTargets` 中的请求。跨域接口接入链路头前，服务端需允许 `x-audit-trace-id`、`x-audit-session-id`、`x-audit-biz-id` 请求头，并暴露 `x-audit-trace-id` 响应头。
 
@@ -108,3 +120,49 @@ import { ErrorBoundary } from '@kne/audit-browser/dist/react';
 | configInterval | `number` | `300000` | 配置刷新间隔（毫秒） |
 
 缓冲区最多保留 200 条事件。遇到网络错误、429 或 5xx 时最多重试 3 次，其他 4xx 直接丢弃。
+
+### 命令行工具 kne-audit-sourcemap
+
+随包安装的 Node.js 命令行工具，不依赖其他包。会递归查找目录下的 `*.js.map`、`*.mjs.map`、`*.cjs.map`。
+
+```bash
+kne-audit-sourcemap inject <dir>
+kne-audit-sourcemap upload <dir> --endpoint <prefix-url> --release <release> [--app <app>] [--url-prefix <prefix>] [--inject] [--remove]
+```
+
+| 命令 | 参数 | 描述 |
+|------|------|------|
+| inject | `<dir>` | 为每个有对应 Source Map 的脚本注入 debug id，可重复执行 |
+| upload | `<dir>` | 上传目录下的 Source Map |
+
+#### upload 参数
+
+| 属性 | 类型 | 默认值 | 描述 |
+|------|------|-------|------|
+| --endpoint | `string` | - | 必填，含协议和域名的审计接口前缀，实际请求 `POST <endpoint>/sourcemap/push` |
+| --release | `string` | - | 必填，版本号，与 SDK 的 `release` 一致 |
+| --app | `string` | - | 应用标识，接入审计中心时必填 |
+| --url-prefix | `string` | - | 路径前缀。上传的 `file` 为前缀加去掉 `.map` 的相对路径，如 `static/js/main.js` |
+| --key | `string` | 环境变量 `AUDIT_SOURCEMAP_KEY` | 上传密钥，通过 `Authorization: Bearer` 发送。建议使用环境变量，避免出现在命令历史和进程列表中 |
+| --inject | `boolean` | `false` | 上传前先执行注入 |
+| --remove | `boolean` | `false` | 删除上传成功的 `.map` 文件，失败的文件保留 |
+
+#### 构建要求
+
+- 建议使用隐藏的 Source Map，例如 webpack 的 `devtool: 'hidden-source-map'` 或 Vite 的 `build.sourcemap: 'hidden'`，并配合 `--remove`，避免 `.map` 文件被部署。
+- `GENERATE_SOURCEMAP=false` 不会生成 Source Map。目录下找不到任何 Source Map 时命令会报错。
+- 注入应在构建或二次压缩完成之后、计算 SRI 摘要和部署之前执行；注入后不要再压缩脚本。
+
+#### 注入规则
+
+- 在脚本首行插入一段自包含代码，运行时把脚本地址和 debug id 登记到 `self._kneDebugIds`。优先读取 `document.currentScript.src`，取不到时（如 ES Module、Worker）从 `new Error().stack` 解析。首行开头有 `'use strict'` 等指令时会保留其作用。
+- 同步修正 `mappings` 中首行的列偏移，服务端无需再做补偿。之后若在构建中拼接多个脚本，需自行保证 Source Map 与拼接结果一致，已含注入代码的脚本不会被再次注入。
+- 在 Source Map 中写入 `debug_id`，并在脚本末尾追加 `//# debugId=<id>` 注释（有 `sourceMappingURL` 时放在它前面）。id 优先沿用 Source Map 中已有的合法值，否则根据内容生成。
+- 含 `sections` 的索引型 Source Map、找不到对应脚本或以 `#!` 开头的脚本会跳过注入并输出提示，这些 Source Map 仍会照常上传。
+- 脚本已注入但 Source Map 中的 `debug_id` 不一致时报错，需要重新构建。
+
+#### 请求与退出码
+
+请求体为 `{ app?, release, file, debugId?, contentGzip }`，其中 `contentGzip` 是 gzip 压缩后的 base64 字符串。响应支持直接返回对象，或包装为 `{ code, data, msg }`（`code` 为 `0` 或 `200` 视为成功）。
+
+最多并发上传 4 个文件。网络错误、429 和 5xx 最多重试 3 次，其他错误不重试。全部成功时退出码为 `0`，参数错误或任一文件失败时为 `1`。

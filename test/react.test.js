@@ -43,6 +43,8 @@ test('ErrorBoundary reports react errors and renders fallback', async () => {
   expect(onError).toHaveBeenCalled();
   await sdk.flush();
   expect(events[0]).toMatchObject({ type: 'error', payload: { errorType: 'react', message: 'render failed' } });
+  expect(events[0].payload.componentStack).toBe(onError.mock.calls[0][1].componentStack.trim().slice(0, 2000));
+  expect(events[0].payload.componentStack).toContain('Child');
   broken = false;
   React.act(() => resetBoundary());
   expect(container.textContent).toBe('ok');

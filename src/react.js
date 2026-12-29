@@ -15,7 +15,9 @@ export class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, info) {
-    captureError(error, { errorType: 'react' });
+    const options = { errorType: 'react' };
+    if (info && typeof info.componentStack === 'string' && info.componentStack) options.componentStack = info.componentStack.trim().slice(0, 2000);
+    captureError(error, options);
     if (typeof this.props.onError === 'function') this.props.onError(error, info);
   }
 
