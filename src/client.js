@@ -2,15 +2,17 @@ import { safe } from './singleton';
 import { extractUtm, getPagePath, hasUtm, isId, isSampled, pickScalars, randomId, sanitizeUrl, templatePath, truncate, createStorage } from './utils';
 import { createTransport, request, MAX_EVENTS } from './transport';
 import { instrumentNetwork } from './network';
+import { createPerf } from './perf';
 import { isNoise, normalizeError } from './errors';
 
 const MAX_STAY = 30 * 60 * 1000;
 const MAX_SAME_ERROR = 5;
-const AUTO_KEYS = ['pageview', 'click', 'error', 'resource', 'api', 'presence', 'trace'];
+const AUTO_KEYS = ['pageview', 'click', 'error', 'resource', 'perf', 'api', 'presence', 'trace'];
 const RESOURCE_TAGS = ['IMG', 'SCRIPT', 'LINK', 'VIDEO', 'AUDIO', 'SOURCE', 'IFRAME', 'EMBED', 'OBJECT', 'TRACK'];
-const DEFAULTS = { enabled: true, sampleRate: 1, flushInterval: 5000, batchSize: 20, presenceInterval: 60000, sessionTimeout: 30 * 60 * 1000, configInterval: 5 * 60 * 1000 };
+const DEFAULTS = { enabled: true, sampleRate: 1, perfSampleRate: 1, flushInterval: 5000, batchSize: 20, presenceInterval: 60000, sessionTimeout: 30 * 60 * 1000, configInterval: 5 * 60 * 1000 };
 const RANGES = {
   sampleRate: [0, 1],
+  perfSampleRate: [0, 1],
   flushInterval: [1000, 5 * 60 * 1000],
   batchSize: [1, MAX_EVENTS],
   presenceInterval: [5000, 5 * 60 * 1000],
@@ -35,7 +37,7 @@ const mergeConfig = (prev, remote) => {
   if (typeof remote.enabled === 'boolean') next.enabled = remote.enabled;
   Object.keys(RANGES).forEach(key => {
     const value = remote[key];
-    if (typeof value === 'number' && isFinite(value) && (value > 0 || key === 'sampleRate')) next[key] = Math.min(RANGES[key][1], Math.max(RANGES[key][0], value));
+    if (typeof value === 'number' && isFinite(value) && (value > 0 || key === 'sampleRate' || key === 'perfSampleRate')) next[key] = Math.min(RANGES[key][1], Math.max(RANGES[key][0], value));
   });
   next.batchSize = Math.round(next.batchSize);
   return next;
@@ -65,6 +67,7 @@ export const createClient = (options, endpoint) => {
   let label = null;
   let page = null;
   let cleanups = [];
+  let perf = null;
   let timers = {};
   let frozen = {};
   let errorCounts = {};
@@ -192,6 +195,8 @@ export const createClient = (options, endpoint) => {
     if (!running || !config.enabled) return;
     const sessionId = extra.sessionId || (extra.touch ? touch() : currentSession()).id;
     if (!allowed(sessionId)) return;
+    // 性能单独采样，未命中的会话照常上报其他事件
+    if (type === 'perf' && !isSampled(sessionId, config.perfSampleRate ?? 1)) return;
     if (!extra.page) syncPage();
     const where = extra.page || page || locate();
     transport.add({
@@ -262,9 +267,11 @@ export const createClient = (options, endpoint) => {
     const target = event.target;
     if (target && target !== window && target.tagName) {
       const tag = String(target.tagName).toUpperCase();
-      if (!auto.resource || RESOURCE_TAGS.indexOf(tag) < 0) return;
+      if ((!auto.resource && !auto.perf) || RESOURCE_TAGS.indexOf(tag) < 0) return;
       const source = target.currentSrc || target.src || target.href || target.data;
       if (!source || typeof source !== 'string') return;
+      if (perf) perf.fail(source);
+      if (!auto.resource) return;
       recordError({ name: 'ResourceError', message: `Failed to load ${tag.toLowerCase()}` }, { errorType: 'resource', source });
       return;
     }
@@ -280,7 +287,10 @@ export const createClient = (options, endpoint) => {
 
   const startTimers = () => {
     clearTimers();
-    timers.flush = setInterval(() => safe(transport.tick), config.flushInterval);
+    timers.flush = setInterval(() => {
+      safe(() => perf && perf.flush());
+      safe(transport.tick);
+    }, config.flushInterval);
     timers.config = setInterval(() => loadConfig(), config.configInterval);
     if (auto.presence) {
       timers.presence = setInterval(
@@ -332,7 +342,19 @@ export const createClient = (options, endpoint) => {
         true
       );
     }
-    if (auto.error || auto.resource) listen(window, 'error', onError, true);
+    if (auto.error || auto.resource || auto.perf) listen(window, 'error', onError, true);
+    if (auto.perf) {
+      // 打开耗时属于最初进入的页面，上报前可能已切换路由
+      const landing = locate();
+      perf = createPerf({
+        endpoint,
+        report: (name, payload) => record('perf', name, payload, name === 'navigation' ? { page: landing } : {})
+      });
+      cleanups.push(() => {
+        if (perf) perf.stop();
+        perf = null;
+      });
+    }
     if (auto.error) listen(window, 'unhandledrejection', event => recordError(event.reason, { errorType: 'promise' }));
     if (auto.pageview) {
       const history = window.history;
@@ -373,11 +395,13 @@ export const createClient = (options, endpoint) => {
         if (page && page.since === null) page.since = Date.now();
       } else {
         pausePage();
+        if (perf) perf.flush(true);
         transport.flush(true);
       }
     });
     listen(window, 'pagehide', () => {
       leavePage();
+      if (perf) perf.flush(true);
       transport.flush(true);
     });
     listen(window, 'pageshow', event => {
@@ -458,10 +482,17 @@ export const createClient = (options, endpoint) => {
         storage.remove('visitor');
       }
     },
-    flush: () => (running ? configPending.then(() => transport.flush()) : Promise.resolve()),
+    flush: () =>
+      running
+        ? configPending.then(() => {
+            if (perf) perf.flush();
+            return transport.flush();
+          })
+        : Promise.resolve(),
     shutdown: () => {
       if (!running) return Promise.resolve();
       leavePage();
+      if (perf) perf.flush(true);
       const done = transport.stop();
       uninstall();
       return done;

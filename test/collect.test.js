@@ -202,13 +202,73 @@ describe('events', () => {
     expect(errors[7]).toMatchObject({ name: 'RangeError', traceId: 'a'.repeat(32), payload: { errorType: 'api' } });
   });
 
+  test('samples performance separately from other events', async () => {
+    localStorage.setItem('kne_audit:demo:session', JSON.stringify({ id: 'c'.repeat(32), activeAt: Date.now() }));
+    performance.getEntriesByType = type => (type === 'resource' ? [{ name: 'https://cdn.example.com/a.js', initiatorType: 'script', startTime: 1, duration: 5 }] : []);
+    window.fetch = (url, init) => {
+      if (url === '/api/v1/audit/client-config') return reply({ enabled: true, perfSampleRate: 0.5 });
+      if (url === '/api/v1/audit/ingest') {
+        sent.push(JSON.parse(init.body));
+        return reply({ accepted: 1 });
+      }
+      return biz(url, init);
+    };
+    await start();
+    sdk.track('kept');
+    await sdk.flush();
+    expect(typed('perf')).toHaveLength(0);
+    expect(typed('track').map(e => e.name)).toContain('kept');
+    localStorage.setItem('kne_audit:demo:session', JSON.stringify({ id: '1'.repeat(32), activeAt: Date.now() }));
+    await sdk.flush();
+  });
+
   test('autoTrack can disable collectors', async () => {
-    await start({ autoTrack: { pageview: false, error: false, trace: false } });
+    await start({ autoTrack: { pageview: false, error: false, trace: false, perf: false, resource: false, api: false, click: false, presence: false } });
     fireError('x', 'https://app.example.com/a.js');
     await window.fetch('/api/x');
     await sdk.flush();
     expect(sent).toHaveLength(0);
     expect(biz.mock.calls[0][1]).toBeUndefined();
+  });
+
+  test('reports navigation and resource performance', async () => {
+    const entries = {
+      navigation: [{ responseStart: 40, requestStart: 10, domContentLoadedEventEnd: 180, loadEventEnd: 420, duration: 420 }],
+      paint: [
+        { name: 'first-paint', startTime: 90 },
+        { name: 'first-contentful-paint', startTime: 110 }
+      ],
+      resource: [
+        { name: 'https://cdn.example.com/app.js?v=1', initiatorType: 'script', startTime: 20, duration: 80, encodedBodySize: 20480 },
+        { name: 'https://other.example.com/lib.js', initiatorType: 'script', startTime: 25, duration: 60, encodedBodySize: 0 },
+        { name: 'https://app.example.com/api/orders', initiatorType: 'fetch', startTime: 50, duration: 30 },
+        { name: 'https://app.example.com/api/v1/audit/ingest', initiatorType: 'script', startTime: 5, duration: 12 }
+      ]
+    };
+    performance.getEntriesByType = type => entries[type] || [];
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'complete' });
+    await start();
+    const img = document.createElement('img');
+    img.src = 'https://cdn.example.com/missing.png';
+    document.body.appendChild(img);
+    img.dispatchEvent(new Event('error'));
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'complete' });
+    window.dispatchEvent(new Event('load'));
+    const landing = window.location.pathname;
+    window.history.pushState({}, '', '/after-landing');
+    advance(5000);
+    await sdk.flush();
+    const navigation = typed('perf').find(item => item.name === 'navigation');
+    const resources = typed('perf').filter(item => item.name === 'resources');
+    const items = resources.reduce((list, item) => list.concat(item.payload.items), []);
+    expect(navigation.payload).toMatchObject({ ttfb: 30, fp: 90, fcp: 110, domReady: 180, load: 420 });
+    expect(new URL(navigation.pageUrl).pathname).toBe(landing);
+    expect(navigation.route).not.toBe('/after-landing');
+    expect(resources.reduce((sum, item) => sum + item.payload.calls, 0)).toBe(3);
+    expect(resources.reduce((sum, item) => sum + item.payload.errors, 0)).toBe(1);
+    expect(items.map(item => item.url).sort()).toEqual(['https://cdn.example.com/app.js', 'https://cdn.example.com/missing.png', 'https://other.example.com/lib.js']);
+    expect(items.find(item => item.url.endsWith('/app.js')).bytes).toBe(20480);
+    expect(items.find(item => item.url.endsWith('/lib.js')).bytes).toBeNull();
   });
 });
 
