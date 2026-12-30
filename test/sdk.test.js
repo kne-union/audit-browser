@@ -238,6 +238,19 @@ describe('transport', () => {
     expect(events('hidden')).toHaveLength(1);
   });
 
+  test('does not send an empty batch after queued events are dropped', async () => {
+    online = false;
+    await start();
+    sdk.track('drop-me');
+    await sdk.shutdown();
+    online = true;
+    config = { enabled: true, sampleRate: 0 };
+    await start();
+    setVisibility('hidden');
+    await settle();
+    expect(batches().every(batch => batch.events.length > 0)).toBe(true);
+  });
+
   test.each([429, 503, 0])('retries %s with the same eventId', async status => {
     await start();
     ingest = () => (status ? reply(null, status) : Promise.reject(new TypeError('offline')));

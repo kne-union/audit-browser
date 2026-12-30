@@ -270,6 +270,82 @@ describe('events', () => {
     expect(items.find(item => item.url.endsWith('/app.js')).bytes).toBe(20480);
     expect(items.find(item => item.url.endsWith('/lib.js')).bytes).toBeNull();
   });
+
+  test('keeps counting resources after the dedupe cap', async () => {
+    performance.getEntriesByType = () => [];
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'complete' });
+    await start();
+    const observers = [];
+    window.PerformanceObserver = class {
+      constructor(callback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+      observe() {}
+      disconnect() {}
+    };
+    await sdk.shutdown();
+    await start();
+    const resourceObserver = observers.find(item => item.callback);
+    const entries = Array.from({ length: 401 }, (_, i) => ({ name: `https://cdn.example.com/f${i}.js`, initiatorType: 'script', startTime: i + 1, duration: 10, encodedBodySize: 10 }));
+    resourceObserver.callback({ getEntries: () => entries });
+    await sdk.flush();
+    const resources = typed('perf').filter(item => item.name === 'resources');
+    expect(resources.reduce((sum, item) => sum + item.payload.calls, 0)).toBe(401);
+    expect(resources.reduce((list, item) => list.concat(item.payload.items), []).length).toBeLessThanOrEqual(50);
+    const img = document.createElement('img');
+    img.src = 'https://cdn.example.com/missing.png';
+    document.body.appendChild(img);
+    img.dispatchEvent(new Event('error'));
+    img.dispatchEvent(new Event('error'));
+    await sdk.flush();
+    expect(typed('perf').filter(item => item.name === 'resources').reduce((sum, item) => sum + item.payload.errors, 0)).toBe(1);
+  });
+
+  test('does not send navigation when hidden before load', async () => {
+    performance.getEntriesByType = type => (type === 'navigation' ? [{ responseStart: 20, requestStart: 5, domContentLoadedEventEnd: 40, loadEventEnd: 80, duration: 80 }] : []);
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'loading' });
+    await start();
+    setVisibility('hidden');
+    await sdk.flush();
+    expect(typed('perf').some(item => item.name === 'navigation')).toBe(false);
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'complete' });
+    window.dispatchEvent(new Event('load'));
+    setVisibility('visible');
+    advance(5000);
+    await sdk.flush();
+    expect(typed('perf').find(item => item.name === 'navigation').payload.load).toBe(80);
+  });
+
+  test('freezes LCP after the first interaction and keeps a late LCP', async () => {
+    const handlers = {};
+    window.PerformanceObserver = class {
+      constructor(callback) {
+        this.callback = callback;
+      }
+      observe({ type }) {
+        handlers[type] = this.callback;
+      }
+      disconnect() {}
+    };
+    performance.getEntriesByType = type => (type === 'navigation' ? [{ responseStart: 20, requestStart: 5, domContentLoadedEventEnd: 40, loadEventEnd: 80, duration: 80 }] : []);
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'complete' });
+    await start();
+    handlers['largest-contentful-paint']({ getEntries: () => [{ startTime: 120 }] });
+    window.dispatchEvent(new Event('pointerdown'));
+    handlers['largest-contentful-paint']({ getEntries: () => [{ startTime: 9000 }] });
+    await sdk.flush();
+    expect(typed('perf').find(item => item.name === 'navigation').payload.lcp).toBe(120);
+
+    await sdk.shutdown();
+    sent = [];
+    await start();
+    advance(8000);
+    handlers['largest-contentful-paint']({ getEntries: () => [{ startTime: 7600 }] });
+    advance(7000);
+    await sdk.flush();
+    expect(typed('perf').find(item => item.name === 'navigation').payload.lcp).toBe(7600);
+  });
 });
 
 describe('network', () => {

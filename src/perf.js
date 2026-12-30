@@ -5,7 +5,9 @@ const SKIP_INITIATOR = { xmlhttprequest: 1, fetch: 1, beacon: 1, ping: 1 };
 const MAX_ITEMS = 50;
 const MAX_SEEN = 400;
 const NAV_WAIT = 5000;
+const LCP_WAIT = 15000;
 const SLOW_MS = 3000;
+const LCP_STOP = ['pointerdown', 'keydown', 'touchstart'];
 
 const ms = value => (typeof value === 'number' && isFinite(value) && value >= 0 && value < 600000 ? Math.round(value) : null);
 
@@ -28,6 +30,7 @@ export const createPerf = host => {
   const prefix = endpointPrefix(host.endpoint);
   const slowMs = host.slowMs || SLOW_MS;
   const seen = new Set();
+  const failed = new Set();
   const pending = [];
   let calls = 0;
   let errors = 0;
@@ -35,14 +38,25 @@ export const createPerf = host => {
   let durationMs = 0;
   let navSent = false;
   let lcp = null;
+  let lcpOpen = false;
   let observers = [];
   let navTimer = 0;
+  let loaded = false;
+  let loadedAt = 0;
   let active = true;
 
   const remember = key => {
-    if (seen.has(key) || seen.size >= MAX_SEEN) return false;
-    seen.add(key);
+    if (seen.has(key)) return false;
+    // 满额后成功资源不再记入集合，总数仍继续累计
+    if (seen.size < MAX_SEEN) seen.add(key);
     return true;
+  };
+
+  const rememberFail = url => {
+    const key = `fail|${url}`;
+    if (failed.has(key)) return false;
+    if (failed.size < MAX_SEEN) failed.add(key);
+    return failed.has(key);
   };
 
   const pushItem = item => {
@@ -73,8 +87,7 @@ export const createPerf = host => {
       if (!active) return;
       const url = cleanUrl(source);
       if (!url || (prefix && url.indexOf(prefix) === 0)) return;
-      const key = `fail|${url}`;
-      if (!remember(key)) return;
+      if (!rememberFail(url)) return;
       pushItem({ url, durationMs: 0, bytes: null, initiatorType: null, failed: true });
     });
 
@@ -99,23 +112,57 @@ export const createPerf = host => {
     };
   };
 
+  const clearNavTimer = () => {
+    if (!navTimer) return;
+    clearTimeout(navTimer);
+    navTimer = 0;
+  };
+
   const sendNavigation = force => {
     if (!active || navSent) return;
     const payload = navigationPayload();
     if (!force && payload.load == null && payload.domReady == null) return;
     if (!Object.keys(payload).some(key => payload[key] != null)) return;
     navSent = true;
-    if (navTimer) {
-      clearTimeout(navTimer);
-      navTimer = 0;
-    }
+    clearNavTimer();
     report('navigation', payload);
+  };
+
+  const stopLcp = () => {
+    lcpOpen = false;
+  };
+
+  const scheduleNavigation = wait => {
+    if (!active || navSent) return;
+    clearNavTimer();
+    navTimer = setTimeout(() => {
+      navTimer = 0;
+      // 观察器还在且尚未得到 LCP 时再等一段，避免慢页面把首屏丢掉
+      if (lcp == null && lcpOpen && wait === NAV_WAIT) scheduleNavigation(LCP_WAIT - NAV_WAIT);
+      else sendNavigation(true);
+    }, wait);
+  };
+
+  const onInteract = () => {
+    if (!active) return;
+    stopLcp();
+    if (loaded) sendNavigation(true);
+  };
+
+  const onHidden = () => {
+    if (document.visibilityState !== 'hidden') return;
+    stopLcp();
+    // 页面还没 load 完就切到后台时，先不把 navigation 标成已发送，load 之后还能补上 LCP
+    if (loaded) sendNavigation(true);
   };
 
   const flush = force =>
     safe(() => {
       if (!active) return;
-      sendNavigation(!!force);
+      const waited = loaded ? Date.now() - loadedAt : 0;
+      const lcpSettled = !lcpOpen || lcp != null || waited >= LCP_WAIT;
+      // 尚未 load 时，隐藏页面的强制刷新也不能提前把 navigation 标成已发送
+      if (loaded && (force || (waited >= NAV_WAIT && lcpSettled))) sendNavigation(true);
       if (!calls) return;
       const items = pending.slice();
       report('resources', { calls, errors, slow, durationMs, items });
@@ -136,19 +183,25 @@ export const createPerf = host => {
         observer.observe({ entryTypes: [type] });
       }
       observers.push(observer);
+      if (type === 'largest-contentful-paint') lcpOpen = true;
     });
   };
 
   observe('resource', addResource);
   observe('largest-contentful-paint', entry => {
+    if (!lcpOpen) return;
     const value = ms(entry.startTime || entry.renderTime || entry.loadTime);
     if (value != null) lcp = value;
   });
   (safe(() => performance.getEntriesByType('resource'), []) || []).forEach(addResource);
 
   const onLoad = () => {
-    if (!navSent) navTimer = setTimeout(() => sendNavigation(true), NAV_WAIT);
+    loaded = true;
+    loadedAt = Date.now();
+    if (!navSent) scheduleNavigation(NAV_WAIT);
   };
+  LCP_STOP.forEach(type => window.addEventListener(type, onInteract, true));
+  document.addEventListener('visibilitychange', onHidden);
   if (document.readyState === 'complete') onLoad();
   else window.addEventListener('load', onLoad);
 
@@ -156,10 +209,14 @@ export const createPerf = host => {
     fail,
     flush,
     stop: () => {
+      stopLcp();
       flush(true);
+      if (!loaded) sendNavigation(true);
       active = false;
-      if (navTimer) clearTimeout(navTimer);
+      clearNavTimer();
       window.removeEventListener('load', onLoad);
+      document.removeEventListener('visibilitychange', onHidden);
+      LCP_STOP.forEach(type => window.removeEventListener(type, onInteract, true));
       observers.forEach(observer => safe(() => observer.disconnect()));
       observers = [];
     }

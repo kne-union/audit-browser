@@ -174,7 +174,11 @@ export const createTransport = host => {
     unpersist();
     const current = generation;
     if (immediate) {
-      while (queue.length) send(takeBatch(MAX_EVENTS));
+      while (queue.length) {
+        const batch = takeBatch(MAX_EVENTS);
+        if (batch.length) send(batch);
+        else break;
+      }
       return Promise.all(Array.from(inflight)).then(() => {});
     }
     const next = () => {
