@@ -428,7 +428,7 @@ render(<BoundaryExample />);
 | click | `boolean` | `true` | 带 `data-audit` 属性元素的点击 |
 | error | `boolean` | `true` | JS 错误与未处理的 Promise 异常 |
 | resource | `boolean` | `true` | 图片、脚本、样式等资源加载失败 |
-| perf | `boolean` | `true` | 页面性能与资源耗时。上报 `navigation`（TTFB、首次绘制、首屏、LCP、DOM Ready、页面加载，归属最初打开的页面，单页应用内的路由切换不计）和 `resources`（含 CDN 资源的次数、失败、慢请求、耗时与压缩后大小）。跨域资源须返回 `Timing-Allow-Origin` 响应头，浏览器才会提供大小 |
+| perf | `boolean` | `true` | 页面性能与资源耗时。上报 `navigation`（TTFB、首次绘制、首屏、LCP、DOM Ready、页面加载，归属最初打开的页面，单页应用内的路由切换不计）和 `resources`（含 CDN 资源的次数、失败、慢请求、耗时与压缩后大小）。LCP 在首次点击、按键或触摸后不再更新。页面尚未 load 完就切到后台时，等 load 后再上报页面耗时。资源明细最多保留 50 条，超过 400 条后仍累计次数；失败资源始终按地址去重。跨域资源须返回 `Timing-Allow-Origin` 响应头，浏览器才会提供大小 |
 | presence | `boolean` | `true` | 页面可见时的在线心跳 |
 | api | `boolean` | `true` | 第三方请求与网络失败的 `client_api` 摘要 |
 | trace | `boolean` | `true` | 注入链路请求头 |
