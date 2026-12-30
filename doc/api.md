@@ -28,6 +28,7 @@
 | click | `boolean` | `true` | 带 `data-audit` 属性元素的点击 |
 | error | `boolean` | `true` | JS 错误与未处理的 Promise 异常 |
 | resource | `boolean` | `true` | 图片、脚本、样式等资源加载失败 |
+| perf | `boolean` | `true` | 页面性能与资源耗时。上报 `navigation`（TTFB、首次绘制、首屏、LCP、DOM Ready、页面加载，归属最初打开的页面，单页应用内的路由切换不计）和 `resources`（含 CDN 资源的次数、失败、慢请求、耗时与压缩后大小）。跨域资源须返回 `Timing-Allow-Origin` 响应头，浏览器才会提供大小 |
 | presence | `boolean` | `true` | 页面可见时的在线心跳 |
 | api | `boolean` | `true` | 第三方请求与网络失败的 `client_api` 摘要 |
 | trace | `boolean` | `true` | 注入链路请求头 |
@@ -113,6 +114,7 @@ import { ErrorBoundary } from '@kne/audit-browser/dist/react';
 |------|------|-------|------|
 | enabled | `boolean` | `true` | 采集总开关 |
 | sampleRate | `number` | `1` | 按会话采样的比例，0 到 1 |
+| perfSampleRate | `number` | `1` | 前端性能的采样比例，0 到 1，独立于 `sampleRate`；后端下发时优先生效 |
 | flushInterval | `number` | `5000` | 定时发送间隔（毫秒） |
 | batchSize | `number` | `20` | 单批事件数，最大 50 |
 | presenceInterval | `number` | `60000` | 心跳间隔（毫秒） |

@@ -78,6 +78,7 @@ npx -p @kne/audit-browser kne-audit-sourcemap upload ./build --endpoint https://
 
 - **页面与流量**：自动记录首次加载和单页应用路由切换（History 与 `#/` Hash 路由）的浏览，同一页面不重复计数；停留时长只累计页面可见时间。同时采集来源、UTM 参数和在线心跳。
 - **行为与错误**：自动记录带 `data-audit` 属性元素的点击、JS 错误、未处理的 Promise 异常和资源加载失败，并过滤浏览器扩展产生的噪声。点击只上报属性值。
+- **前端性能**：采集 TTFB、首次绘制、首屏、LCP、DOM Ready、页面加载，以及脚本、样式、图片等资源耗时。资源部署在 CDN 上时同样由浏览器上报。
 - **错误定位与归类**：附带零依赖的命令行工具 `kne-audit-sourcemap`，用于注入 debug id 和上传 Source Map；手动上报时可指定 `fingerprint` 自定义归类，React 错误边界会上报组件栈。
 - **前后端关联**：为同源和白名单内的 `fetch`、`XMLHttpRequest` 请求注入 `x-audit-trace-id`、`x-audit-session-id`，设置了 `bizId` 时附带 `x-audit-biz-id`。仅第三方请求和网络失败在前端上报接口摘要。
 - **会话管理**：访客 ID 与首访时间持久保存；128 位随机会话 ID 在标签页间共享，30 分钟无活动后轮换，服务端发现身份冲突时也会通知轮换。
